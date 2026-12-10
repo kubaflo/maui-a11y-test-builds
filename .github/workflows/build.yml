@@ -40,6 +40,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: android, path: MAUI-Template-Sample-Android.apk }
   maccatalyst:
+    if: false
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -71,7 +72,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: maccatalyst, path: MAUI-Template-Sample-MacCatalyst.zip }
   release:
-    needs: [windows, android, maccatalyst]
+    # GitHub-hosted macOS runners lack Xcode 27.2, which the .NET 11 Mac workload needs, so the Mac app is built
+    # locally and attached to the release separately. The maccatalyst job is kept for when runners catch up.
+    needs: [windows, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
