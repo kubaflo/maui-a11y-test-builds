@@ -5,6 +5,10 @@ on:
       tag:
         description: Release tag to create
         required: true
+      maui_ci_build:
+        description: Optional dnceng-public maui-pr build id whose MAUI packages to use (empty = released MAUI)
+        required: false
+        default: ''
 permissions:
   contents: write
 jobs:
@@ -35,8 +39,39 @@ jobs:
       - run: cp out/android/*-Signed.apk MAUI-Template-Sample-Android.apk
       - uses: actions/upload-artifact@v4
         with: { name: android, path: MAUI-Template-Sample-Android.apk }
+  maccatalyst:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 27.2
+        run: |
+          ls -d /Applications/Xcode*.app
+          X=$(ls -d /Applications/Xcode_27.2*.app | sort -V | tail -1)
+          test -n "$X" || { echo "Xcode 27.2 not available on this runner"; exit 1; }
+          sudo xcode-select -s "$X/Contents/Developer"; xcodebuild -version
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: dotnet workload install maui
+      - name: Use MAUI packages from CI build
+        if: ${{ inputs.maui_ci_build != '' }}
+        run: |
+          curl -sfL -o pa.zip "https://dev.azure.com/dnceng-public/cbb18261-c48f-4abb-8651-8cdcb5474649/_apis/build/builds/${{ inputs.maui_ci_build }}/artifacts?artifactName=PackageArtifacts&api-version=7.1&%24format=zip"
+          mkdir -p feed && unzip -q pa.zip -d pa && find pa -name '*.nupkg' -exec cp {} feed/ \;
+          V=$(ls feed/Microsoft.Maui.Controls.Core.*.nupkg | sed -E 's#.*/Microsoft\.Maui\.Controls\.Core\.(.*)\.nupkg#\1#')
+          echo "MAUI_VERSION=$V" >> "$GITHUB_ENV"; echo "Using MAUI $V"
+          printf '<?xml version="1.0" encoding="utf-8"?><configuration><packageSources><clear/><add key="maui-ci" value="%s/feed"/><add key="nuget.org" value="https://api.nuget.org/v3/index.json"/></packageSources></configuration>' "$PWD" > nuget.config
+      - name: Build universal app (ad-hoc signed)
+        run: |
+          EXTRA=""; [ -n "$MAUI_VERSION" ] && EXTRA="-p:MauiVersion=$MAUI_VERSION"
+          dotnet build app/A11yApp.csproj -f net11.0-maccatalyst -c Release "-p:RuntimeIdentifiers=maccatalyst-arm64%3Bmaccatalyst-x64" -p:CreatePackage=false $EXTRA -o out/mac
+          APP=$(find out/mac app/bin -name '*.app' -maxdepth 6 | head -1); echo "$APP"
+          codesign --force --deep -s - "$APP"; codesign -dv "$APP" 2>&1 | head -5
+          ditto -c -k --keepParent "$APP" MAUI-Template-Sample-MacCatalyst.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: maccatalyst, path: MAUI-Template-Sample-MacCatalyst.zip }
   release:
-    needs: [windows, android]
+    needs: [windows, android, maccatalyst]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
